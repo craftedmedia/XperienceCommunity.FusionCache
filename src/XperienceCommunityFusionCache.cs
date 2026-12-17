@@ -222,6 +222,7 @@ public static class XperienceCommunityFusionCache
         services.AddSingleton<HeadlessItemCacheInvalidator>();
 
         // Register custom fusion cache output cache store and policy.
+        services.AddHttpContextAccessor();
         services.AddSingleton<IOutputCacheStore, XperienceCommunityFusionCacheOutputCacheStore>();
         services.AddOutputCache(x => x.AddPolicy(
             options.OutputCachePolicyName,

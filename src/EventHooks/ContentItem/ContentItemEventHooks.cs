@@ -33,6 +33,7 @@ internal sealed class ContentItemEventHooks : Module
 
         parameters.Services.AddEventHandler<AfterCreateContentItemEvent, ContentItemAfterCreateEventHandler>();
         parameters.Services.AddEventHandler<AfterPublishContentItemEvent, ContentItemAfterPublishEventHandler>();
+        parameters.Services.AddEventHandler<AfterUnpublishContentItemEvent, ContentItemAfterUnpublishEventHandler>();
         parameters.Services.AddEventHandler<AfterDeleteContentItemEvent, ContentItemAfterDeleteEventHandler>();
     }
 }

@@ -31,6 +31,7 @@ internal sealed class HeadlessItemEventHooks : Module
 
         parameters.Services.AddEventHandler<AfterCreateHeadlessItemEvent, HeadlessItemAfterCreateEventHandler>();
         parameters.Services.AddEventHandler<AfterPublishHeadlessItemEvent, HeadlessItemAfterPublishEventHandler>();
+        parameters.Services.AddEventHandler<AfterUnpublishHeadlessItemEvent, HeadlessItemAfterUnpublishEventHandler>();
         parameters.Services.AddEventHandler<AfterDeleteHeadlessItemEvent, HeadlessItemAfterDeleteEventHandler>();
     }
 }
