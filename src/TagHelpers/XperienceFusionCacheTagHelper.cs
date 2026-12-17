@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 
 using CMS.Websites.Routing;
 
@@ -125,7 +125,7 @@ public class XperienceFusionCacheTagHelper : TagHelper
 
     /// <summary>
     /// Gets or sets a collection of cacheability rules to apply to this output cached section.
-    /// If any rule returns true, the contents of the tag helper are not cached.
+    /// If any rule returns false, the contents of the tag helper are not cached.
     /// </summary>
     [HtmlAttributeName("cacheability-rules")]
     public IEnumerable<Func<ReadOnlyMemory<char>, bool>>? CacheabilityRules { get; set; }
@@ -144,7 +144,7 @@ public class XperienceFusionCacheTagHelper : TagHelper
                 CacheDependencies = CacheDependencies,
                 CacheabilityRules = CacheabilityRules,
                 Duration = Duration,
-            });
+            }, ViewContext.HttpContext.RequestAborted);
         }
         else
         {
