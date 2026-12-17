@@ -31,6 +31,7 @@ internal sealed class WebPageEventHooks : Module
 
         parameters.Services.AddEventHandler<AfterCreateWebPageEvent, WebPageAfterCreateEventHandler>();
         parameters.Services.AddEventHandler<AfterPublishWebPageEvent, WebPageAfterPublishEventHandler>();
+        parameters.Services.AddEventHandler<AfterUnpublishWebPageEvent, WebPageAfterUnpublishEventHandler>();
         parameters.Services.AddEventHandler<AfterDeleteWebPageEvent, WebPageAfterDeleteEventHandler>();
     }
 }

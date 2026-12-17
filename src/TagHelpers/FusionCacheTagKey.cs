@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -33,9 +33,6 @@ public class FusionCacheTagKey : IEquatable<FusionCacheTagKey>
     private static readonly Func<IQueryCollection, string, string> queryAccessor = (c, key) => c[key]!;
     private static readonly Func<RouteValueDictionary, string, string> routeValueAccessor = (c, key) => Convert.ToString(c[key], CultureInfo.InvariantCulture)!;
 
-    private readonly XperienceFusionCacheTagHelper tagHelper;
-    private readonly TagHelperContext context;
-    private readonly CacheVaryByOptionService cacheVaryByOptionService;
     private readonly string prefix;
     private readonly string? varyBy;
     private readonly TimeSpan? duration;
@@ -45,7 +42,7 @@ public class FusionCacheTagKey : IEquatable<FusionCacheTagKey>
     private readonly IList<KeyValuePair<string, string>> cookies;
     private readonly bool varyByUser;
     private readonly bool varyByCulture;
-    private readonly Type[]? varyByOptionTypes;
+    private readonly string?[] varyByOptionValues;
     private readonly string username = string.Empty;
     private readonly CultureInfo? requestCulture;
     private readonly CultureInfo? requestUICulture;
@@ -64,9 +61,6 @@ public class FusionCacheTagKey : IEquatable<FusionCacheTagKey>
         Key = tagHelper.Name;
         prefix = nameof(XperienceFusionCacheTagHelper);
 
-        this.tagHelper = tagHelper;
-        this.context = context;
-        this.cacheVaryByOptionService = cacheVaryByOptionService;
         var httpContext = tagHelper.ViewContext.HttpContext;
         var request = httpContext.Request;
 
@@ -78,7 +72,11 @@ public class FusionCacheTagKey : IEquatable<FusionCacheTagKey>
         routeValues = ExtractCollection(tagHelper.VaryByRoute, tagHelper.ViewContext.RouteData.Values, routeValueAccessor);
         varyByUser = tagHelper.VaryByUser;
         varyByCulture = tagHelper.VaryByCulture;
-        varyByOptionTypes = tagHelper.VaryByOptionTypes;
+        // Capture each custom value once in the creating request. Key equality,
+        // hashing and storage must all use the same immutable variation values.
+        varyByOptionValues = cacheVaryByOptionService.GetVaryByOptions(tagHelper.VaryByOptionTypes)
+            .Select(option => option?.GetKey())
+            .ToArray();
 
         if (varyByUser)
         {
@@ -127,7 +125,7 @@ public class FusionCacheTagKey : IEquatable<FusionCacheTagKey>
         AddStringCollection(builder, VaryByHeaderName, headers);
         AddStringCollection(builder, VaryByQueryName, queries);
         AddStringCollection(builder, VaryByRouteName, routeValues);
-        AddVaryByOptionCollection(builder, VaryByOptionTypes, varyByOptionTypes);
+        AddVaryByOptionCollection(builder, VaryByOptionTypes, varyByOptionValues);
 
         if (varyByUser)
         {
@@ -183,76 +181,14 @@ public class FusionCacheTagKey : IEquatable<FusionCacheTagKey>
     }
 
     /// <inheritdoc />
-    public bool Equals(FusionCacheTagKey? other)
-    {
-        if (other is null)
-        {
-            return false;
-        }
-
-        return string.Equals(other.Key, Key, StringComparison.Ordinal) &&
-            other.duration == duration &&
-            string.Equals(other.varyBy, varyBy, StringComparison.Ordinal) &&
-            AreSame(cookies, other.cookies) &&
-            AreSame(headers, other.headers) &&
-            AreSame(queries, other.queries) &&
-            AreSame(routeValues, other.routeValues) &&
-            AreSame(varyByOptionTypes, other.varyByOptionTypes) &&
-            varyByUser == other.varyByUser &&
-                (!varyByUser || string.Equals(other.username, username, StringComparison.Ordinal)) &&
-            CultureEquals();
-
-        bool CultureEquals()
-        {
-            if (varyByCulture != other.varyByCulture)
-            {
-                return false;
-            }
-
-            if (!varyByCulture || requestCulture is null || requestUICulture is null)
-            {
-                // Neither has culture set.
-                return true;
-            }
-
-            return requestCulture.Equals(other.requestCulture) &&
-                requestUICulture.Equals(other.requestUICulture);
-        }
-    }
+    public bool Equals(FusionCacheTagKey? other) =>
+        other is not null &&
+        duration == other.duration &&
+        string.Equals(GenerateKey(), other.GenerateKey(), StringComparison.Ordinal);
 
     /// <inheritdoc />
-    public override int GetHashCode()
-    {
-        // The hashcode is intentionally not using the computed
-        // stringified key in order to prevent string allocations
-        // in the common case where it's not explicitly required.
-
-        // Caching as the key is immutable and it can be called
-        // multiple times during a request.
-        if (hashcode.HasValue)
-        {
-            return hashcode.Value;
-        }
-
-        var hashCode = default(HashCode);
-
-        hashCode.Add(Key, StringComparer.Ordinal);
-        hashCode.Add(duration);
-        hashCode.Add(varyBy, StringComparer.Ordinal);
-        hashCode.Add(username, StringComparer.Ordinal);
-        hashCode.Add(requestCulture);
-        hashCode.Add(requestUICulture);
-
-        CombineCollectionHashCode(ref hashCode, VaryByCookieName, cookies);
-        CombineCollectionHashCode(ref hashCode, VaryByHeaderName, headers);
-        CombineCollectionHashCode(ref hashCode, VaryByQueryName, queries);
-        CombineCollectionHashCode(ref hashCode, VaryByRouteName, routeValues);
-        CombineCollectionHashCode(ref hashCode, VaryByOptionTypes, varyByOptionTypes);
-
-        hashcode = hashCode.ToHashCode();
-
-        return hashcode.Value;
-    }
+    public override int GetHashCode() =>
+        hashcode ??= HashCode.Combine(duration, StringComparer.Ordinal.GetHashCode(GenerateKey()));
 
     private static IList<KeyValuePair<string, string>> ExtractCollection<TSourceCollection>(
         string? keys,
@@ -317,14 +253,12 @@ public class FusionCacheTagKey : IEquatable<FusionCacheTagKey>
         builder.Append(')');
     }
 
-    private void AddVaryByOptionCollection(
+    private static void AddVaryByOptionCollection(
         StringBuilder builder,
         string collectionName,
-        Type[]? values)
+        IReadOnlyList<string?> values)
     {
-        var cacheVaryByOptions = cacheVaryByOptionService.GetVaryByOptions(values);
-
-        if (cacheVaryByOptions == null || !cacheVaryByOptions.Any())
+        if (values.Count == 0)
         {
             return;
         }
@@ -335,11 +269,9 @@ public class FusionCacheTagKey : IEquatable<FusionCacheTagKey>
             .Append(collectionName)
             .Append('(');
 
-        for (int i = 0; i < cacheVaryByOptions.Count(); i++)
+        for (int i = 0; i < values.Count; i++)
         {
-            var item = cacheVaryByOptions.ElementAt(i);
-
-            string? key = item?.GetKey();
+            string? key = values[i];
 
             if (string.IsNullOrEmpty(key))
             {
@@ -357,87 +289,5 @@ public class FusionCacheTagKey : IEquatable<FusionCacheTagKey>
         }
 
         builder.Append(')');
-    }
-
-    private static void CombineCollectionHashCode(
-        ref HashCode hashCode,
-        string collectionName,
-        IList<KeyValuePair<string, string>> values)
-    {
-        if (values != null)
-        {
-            hashCode.Add(collectionName, StringComparer.Ordinal);
-
-            for (int i = 0; i < values.Count; i++)
-            {
-                var item = values[i];
-                hashCode.Add(item.Key);
-                hashCode.Add(item.Value);
-            }
-        }
-    }
-
-    private static void CombineCollectionHashCode(
-        ref HashCode hashCode,
-        string collectionName,
-        Type[]? values)
-    {
-        if (values != null)
-        {
-            hashCode.Add(collectionName, StringComparer.Ordinal);
-
-            for (int i = 0; i < values.Length; i++)
-            {
-                var item = values[i];
-                hashCode.Add(item.FullName);
-            }
-        }
-    }
-
-    private static bool AreSame(IList<KeyValuePair<string, string>> values1, IList<KeyValuePair<string, string>> values2)
-    {
-        if (values1 == values2)
-        {
-            return true;
-        }
-
-        if (values1 == null || values2 == null || values1.Count != values2.Count)
-        {
-            return false;
-        }
-
-        for (int i = 0; i < values1.Count; i++)
-        {
-            if (!string.Equals(values1[i].Key, values2[i].Key, StringComparison.Ordinal) ||
-                !string.Equals(values1[i].Value, values2[i].Value, StringComparison.Ordinal))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private static bool AreSame(Type[]? values1, Type[]? values2)
-    {
-        if (values1 == values2)
-        {
-            return true;
-        }
-
-        if (values1 == null || values2 == null || values1.Length != values2.Length)
-        {
-            return false;
-        }
-
-        for (int i = 0; i < values1.Length; i++)
-        {
-            if (values1[i] != values2[i] || values1[i].FullName != values2[i].FullName)
-            {
-                return false;
-            }
-        }
-
-        return true;
     }
 }
